@@ -107,7 +107,15 @@ async def callback(u,c,a):
         c.user_data["extra"]="restore"; await m.reply_text("⚠️ بازیابی تمام داده‌های فعلی را جایگزین می‌کند. ابتدا بکاپ بگیرید. برای تأیید فایل journal-backup.json.gz را ارسال کنید یا /cancel بزنید."); return
     if a=="x:menu":
         await m.reply_text("بک‌تست بازار",reply_markup=K([[B("دانلود داده بازار",callback_data="x:download"),B("شروع تاریخ دلخواه",callback_data="x:start")],[B("ادامه",callback_data="x:resume"),B("تاریخ تصادفی",callback_data="x:random")],[B("خانه",callback_data="home")]])); return
-    if a in ("x:download","x:start"):
+    if a=="x:download":
+        await m.reply_text("نماد معاملاتی را انتخاب کن:",reply_markup=K([[B(symbol,callback_data="x:dl:"+symbol)] for symbol in SYMBOLS]+[[B("بازگشت",callback_data="x:menu")]])); return
+    if a.startswith("x:dl:"):
+        symbol=a.split(":")[-1]
+        if symbol not in SYMBOLS: return
+        c.user_data["extra"]="download20"
+        c.user_data["download_symbol"]=symbol
+        await m.reply_text("تاریخ شروع "+symbol+" را وارد کن (مثال: 2025-11-01). تاریخ پایان خودکار تعیین می‌شود: ۲۰ روز تقویمی شامل روز شروع."); return
+    if a in ("x:start",):
         c.user_data["extra"]=a[2:]; await m.reply_text("نماد و تاریخ UTC را وارد کن: "+("XAUUSD 2025-11-01 2025-11-07 (حداکثر ۳۱ روز در هر درخواست)" if a.endswith("download") else "XAUUSD 2025-11-05")); return
     s=load(uid)
     if a=="x:random":
@@ -148,6 +156,15 @@ async def message(u,c):
             if not m.document or m.document.file_size>19_000_000: raise ValueError("file")
             raw=await (await m.document.get_file()).download_as_bytearray()
             await asyncio.to_thread(restore,uid,bytes(raw)); await m.reply_text("✅ بازیابی انجام شد.",reply_markup=core().menu())
+        elif action=="download20":
+            symbol=c.user_data["download_symbol"]
+            start=datetime.strptime(m.text.strip(),"%Y-%m-%d").replace(tzinfo=timezone.utc)
+            end=start+timedelta(days=19)
+            if end.date()>=datetime.now(timezone.utc).date():
+                await m.reply_text("بازه ۲۰ روزه باید کاملاً در گذشته باشد؛ تاریخ شروع قدیمی‌تری وارد کن."); return True
+            await m.reply_text(f"در حال دانلود {symbol} از {start.date()} تا {end.date()} (۲۰ روز تقویمی)...")
+            n=await asyncio.to_thread(download,symbol,start,end)
+            await m.reply_text(f"✅ {n} کندل ذخیره شد.",reply_markup=core().menu())
         elif action in ("download","start"):
             parts=m.text.split(); symbol=parts[0].upper()
             if symbol not in SYMBOLS: raise ValueError("symbol")
