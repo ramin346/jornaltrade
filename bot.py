@@ -1,4 +1,4 @@
-import os, sqlite3, json, math, io, csv, logging
+import sys, asyncio, subprocess, os, sqlite3, json, math, io, csv, logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from collections import Counter
@@ -19,7 +19,7 @@ def rows(uid, mode, days=0):
 def allowed(u):
     return u.effective_chat.type=="private" and str(u.effective_user.id)==os.getenv("OWNER_ID")
 def menu():
-    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode")]])
+    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode"),B("⬆️ آپدیت ربات",callback_data="update")]])
 FIELDS=[
 ("symbol","نماد معاملاتی؟",["XAUUSD","EURUSD","GBPUSD","BTCUSD"]),
 ("session","سشن؟",["Asia","London","New York"]),
@@ -92,6 +92,31 @@ async def callback(u,c):
         if d and d["step"]==int(i): await accept(m,c,FIELDS[int(i)][2][int(j)])
         return
     if a=="cancel": c.user_data.pop("draft",None)
+    elif a=="update":
+        await m.reply_text("نسخه جدید از GitHub دریافت شود؟",reply_markup=K([[B("تأیید",callback_data="update_yes"),B("لغو",callback_data="home")]])); return
+    elif a=="update_yes":
+        if c.bot_data.get("updating"): return
+        c.bot_data["updating"]=True
+        await m.reply_text("در حال بررسی آپدیت...")
+        try:
+            root=os.path.dirname(os.path.abspath(__file__))
+            def run(*args):
+                return subprocess.check_output(args,cwd=root,stderr=subprocess.STDOUT,text=True,timeout=180).strip()
+            old=await asyncio.to_thread(run,"git","rev-parse","HEAD")
+            await asyncio.to_thread(run,"git","pull","--ff-only","origin","main")
+            new=await asyncio.to_thread(run,"git","rev-parse","HEAD")
+            if old==new:
+                await m.reply_text("✅ آخرین نسخه نصب است.",reply_markup=menu()); return
+            await asyncio.to_thread(run,sys.executable,"-m","pip","install","-r","requirements.txt")
+            await asyncio.to_thread(run,sys.executable,"-m","py_compile","bot.py")
+            await m.reply_text("✅ آپدیت نصب شد؛ ربات در حال راه‌اندازی مجدد است.")
+            os.chdir(root)
+            os.execv(sys.executable,[sys.executable,os.path.join(root,"bot.py")])
+        except (subprocess.SubprocessError,OSError):
+            await m.reply_text("❌ آپدیت کامل نشد. وضعیت Git و وابستگی‌ها را روی سرور بررسی کنید.",reply_markup=menu())
+        finally:
+            c.bot_data["updating"]=False
+        return
     elif a=="mode":
         c.user_data["mode"]="backtest" if mode=="real" else "real"
         c.user_data.pop("draft",None)
