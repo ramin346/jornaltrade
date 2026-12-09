@@ -5,6 +5,7 @@ from collections import Counter
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters
+import replay
 load_dotenv()
 DB = os.getenv("DB_PATH", "journal.db")
 TZ = ZoneInfo(os.getenv("TZ", "Asia/Tehran"))
@@ -19,7 +20,7 @@ def rows(uid, mode, days=0):
 def allowed(u):
     return u.effective_chat.type=="private" and str(u.effective_user.id)==os.getenv("OWNER_ID")
 def menu():
-    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode"),B("⬆️ آپدیت ربات",callback_data="update")]])
+    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode"),B("⬆️ آپدیت ربات",callback_data="update")],[B("🎮 بک‌تست بازار",callback_data="x:menu"),B("💾 مدیریت داده‌ها",callback_data="x:data")]])
 FIELDS=[
 ("symbol","نماد معاملاتی؟",["XAUUSD","EURUSD","GBPUSD","BTCUSD"]),
 ("session","سشن؟",["Asia","London","New York"]),
@@ -42,6 +43,7 @@ async def start(u,c):
         if u.effective_chat.type=="private": await u.effective_message.reply_text("شناسه شما: "+str(u.effective_user.id))
         return
     c.user_data.pop("draft",None)
+    c.user_data.pop("extra",None)
     await u.effective_message.reply_text("📓 Trade Journal | "+c.user_data.get("mode","real"),reply_markup=menu())
 async def prompt(m,c):
     d=c.user_data["draft"]; i=d["step"]
@@ -77,6 +79,8 @@ async def accept(m,c,value,photo=False):
 async def message(u,c):
     if not allowed(u): return
     m=u.message
+    if await replay.message(u,c): return
+    if m.document: return
     await accept(m,c,m.photo[-1].file_id if m.photo else m.text, bool(m.photo))
 def stats(rs):
     if not rs: return "معامله‌ای ثبت نشده."
@@ -87,6 +91,13 @@ async def callback(u,c):
     q=u.callback_query
     if not allowed(u): await q.answer("دسترسی ندارید"); return
     await q.answer(); m=q.message; a=q.data; uid=u.effective_user.id; mode=c.user_data.get("mode","real")
+    if a.startswith("x:"):
+        c.user_data.pop("draft",None)
+        c.user_data.pop("extra",None)
+        try: await replay.callback(u,c,a)
+        except Exception: await m.reply_text("خطا در عملیات بک‌تست یا داده‌ها.")
+        return
+    c.user_data.pop("extra",None)
     if a.startswith("v:"):
         _,i,j=a.split(":"); d=c.user_data.get("draft")
         if d and d["step"]==int(i): await accept(m,c,FIELDS[int(i)][2][int(j)])
@@ -108,7 +119,7 @@ async def callback(u,c):
             if old==new:
                 await m.reply_text("✅ آخرین نسخه نصب است.",reply_markup=menu()); return
             await asyncio.to_thread(run,sys.executable,"-m","pip","install","-r","requirements.txt")
-            await asyncio.to_thread(run,sys.executable,"-m","py_compile","bot.py")
+            await asyncio.to_thread(run,sys.executable,"-m","py_compile","bot.py","replay.py")
             await m.reply_text("✅ آپدیت نصب شد؛ ربات در حال راه‌اندازی مجدد است.")
             os.chdir(root)
             os.execv(sys.executable,[sys.executable,os.path.join(root,"bot.py")])
@@ -181,6 +192,6 @@ def main():
     app=Application.builder().token(os.environ["BOT_TOKEN"]).build()
     app.add_handler(CommandHandler(["start","cancel"],start))
     app.add_handler(CallbackQueryHandler(callback))
-    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND)|filters.PHOTO,message))
+    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND)|filters.PHOTO|filters.Document.ALL,message))
     app.run_polling()
 if __name__=="__main__": main()
