@@ -10,6 +10,12 @@ def conn():
     c.execute("CREATE TABLE IF NOT EXISTS candles(symbol TEXT,t INTEGER,o REAL,h REAL,l REAL,c REAL,PRIMARY KEY(symbol,t))")
     c.execute("CREATE TABLE IF NOT EXISTS replay(uid INTEGER PRIMARY KEY,data TEXT)")
     return c
+def parse_date(value):
+    value=value.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789")).replace("/","-")
+    for fmt in ("%Y-%m-%d","%d-%m-%Y"):
+        try: return datetime.strptime(value,fmt).replace(tzinfo=timezone.utc)
+        except ValueError: pass
+    raise ValueError("Invalid date")
 def download(symbol,start,end):
     day=start; count=0
     while day<=end:
@@ -114,7 +120,7 @@ async def callback(u,c,a):
         if symbol not in SYMBOLS: return
         c.user_data["extra"]="download20"
         c.user_data["download_symbol"]=symbol
-        await m.reply_text("تاریخ شروع "+symbol+" را وارد کن (مثال: 2025-11-01). تاریخ پایان خودکار تعیین می‌شود: ۲۰ روز تقویمی شامل روز شروع."); return
+        await m.reply_text("تاریخ شروع "+symbol+" را وارد کن (مثال: \u200e2025-11-01\u200e یا \u200e01-11-2025\u200e). تاریخ پایان خودکار تعیین می‌شود: ۲۰ روز تقویمی شامل روز شروع."); return
     if a in ("x:start",):
         c.user_data["extra"]=a[2:]; await m.reply_text("نماد و تاریخ UTC را وارد کن: "+("XAUUSD 2025-11-01 2025-11-07 (حداکثر ۳۱ روز در هر درخواست)" if a.endswith("download") else "XAUUSD 2025-11-05")); return
     s=load(uid)
@@ -158,7 +164,7 @@ async def message(u,c):
             await asyncio.to_thread(restore,uid,bytes(raw)); await m.reply_text("✅ بازیابی انجام شد.",reply_markup=core().menu())
         elif action=="download20":
             symbol=c.user_data["download_symbol"]
-            start=datetime.strptime(m.text.strip(),"%Y-%m-%d").replace(tzinfo=timezone.utc)
+            start=parse_date(m.text)
             end=start+timedelta(days=19)
             if end.date()>=datetime.now(timezone.utc).date():
                 await m.reply_text("بازه ۲۰ روزه باید کاملاً در گذشته باشد؛ تاریخ شروع قدیمی‌تری وارد کن."); return True
@@ -168,9 +174,9 @@ async def message(u,c):
         elif action in ("download","start"):
             parts=m.text.split(); symbol=parts[0].upper()
             if symbol not in SYMBOLS: raise ValueError("symbol")
-            start=datetime.strptime(parts[1],"%Y-%m-%d").replace(tzinfo=timezone.utc)
+            start=parse_date(parts[1])
             if action=="download":
-                end=datetime.strptime(parts[2],"%Y-%m-%d").replace(tzinfo=timezone.utc)
+                end=parse_date(parts[2])
                 if not 0<=(end-start).days<=30 or end.date()>=datetime.now(timezone.utc).date(): raise ValueError("date")
                 await m.reply_text("در حال دانلود؛ ممکن است چند دقیقه طول بکشد.")
                 n=await asyncio.to_thread(download,symbol,start,end); await m.reply_text(f"✅ {n} کندل ذخیره شد.",reply_markup=core().menu())
@@ -189,6 +195,8 @@ async def message(u,c):
             if not all(math.isfinite(x) for x in (sl,tp,risk)) or not 0<risk<=100 or not (0<sl<entry<tp if buy else 0<tp<entry<sl): raise ValueError("levels")
             s["position"]={"entry":entry,"sl":sl,"tp":tp,"risk":risk,"side":"Buy" if buy else "Sell"}; save(uid,s); await show(m,s)
         c.user_data.pop("extra",None)
-    except Exception:
-        await m.reply_text("❌ عملیات ناموفق؛ ورودی، تاریخ، اتصال یا حجم فایل را بررسی کن. /cancel برای لغو.")
+    except Exception as exc:
+        import logging
+        logging.exception("Replay operation failed")
+        await m.reply_text("❌ عملیات ناموفق: "+type(exc).__name__+" | /cancel برای لغو.")
     return True
