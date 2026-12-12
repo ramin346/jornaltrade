@@ -7,6 +7,7 @@ from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters
 import replay
 import pro
+import strategy
 load_dotenv()
 DB = os.getenv("DB_PATH", "journal.db")
 TZ = ZoneInfo(os.getenv("TZ", "Asia/Tehran"))
@@ -21,7 +22,7 @@ def rows(uid, mode, days=0):
 def allowed(u):
     return u.effective_chat.type=="private" and str(u.effective_user.id)==os.getenv("OWNER_ID")
 def menu():
-    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode"),B("⬆️ آپدیت ربات",callback_data="update")],[B("🎮 بک‌تست بازار",callback_data="x:menu"),B("💾 مدیریت داده‌ها",callback_data="x:data")],[B("🛠 ابزارهای حرفه‌ای",callback_data="p:menu")]])
+    return K([[B("➕ ثبت معامله",callback_data="new"),B("📒 معاملات",callback_data="history:0")],[B("📊 آمار",callback_data="stats"),B("📈 نمودار",callback_data="chart")],[B("🧠 بررسی اشتباهات",callback_data="review"),B("📥 CSV",callback_data="export")],[B("🔄 واقعی / بک‌تست",callback_data="mode"),B("⬆️ آپدیت ربات",callback_data="update")],[B("🎮 بک‌تست بازار",callback_data="x:menu"),B("💾 مدیریت داده‌ها",callback_data="x:data")],[B("🛠 ابزارهای حرفه‌ای",callback_data="p:menu"),B("📚 استراتژی من",callback_data="s:menu")]])
 FIELDS=[
 ("symbol","نماد معاملاتی؟",["XAUUSD","EURUSD","GBPUSD","BTCUSD"]),
 ("session","سشن؟",["Asia","London","New York"]),
@@ -95,6 +96,10 @@ async def callback(u,c):
     if not allowed(u): await q.answer("دسترسی ندارید"); return
     await q.answer(); m=q.message; a=q.data; uid=u.effective_user.id; mode=c.user_data.get("mode","real")
     c.user_data.pop("pro",None)
+    if a.startswith("s:"):
+        c.user_data.pop("draft",None)
+        c.user_data.pop("extra",None)
+        await strategy.callback(u,c,a); return
     if a.startswith("p:"):
         c.user_data.pop("draft",None)
         c.user_data.pop("extra",None)
@@ -127,7 +132,7 @@ async def callback(u,c):
             if old==new:
                 await m.reply_text("✅ آخرین نسخه نصب است.",reply_markup=menu()); return
             await asyncio.to_thread(run,sys.executable,"-m","pip","install","-r","requirements.txt")
-            await asyncio.to_thread(run,sys.executable,"-m","py_compile","bot.py","replay.py","pro.py")
+            await asyncio.to_thread(run,sys.executable,"-m","py_compile","bot.py","replay.py","pro.py","strategy.py")
             await m.reply_text("✅ آپدیت نصب شد؛ ربات در حال راه‌اندازی مجدد است.")
             os.chdir(root)
             os.execv(sys.executable,[sys.executable,os.path.join(root,"bot.py")])
