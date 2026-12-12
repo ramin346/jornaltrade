@@ -87,6 +87,26 @@ async def callback(u,c,a):
         await m.reply_text(name+"\n"+report(bid),reply_markup=menu()); return
     if a=="f:accounts":
         await m.reply_text("\n".join(f"{i} | {n}: {fmt(v)}" for i,n,v in balances(bid)) or "حسابی نیست.",reply_markup=K([[B("حساب جدید",callback_data="f:addaccount")],[B("بازگشت",callback_data="f:menu")]])); return
+    if a in ("f:income","f:expense"):
+        ac=accounts(bid)
+        if not ac:
+            await m.reply_text("ابتدا یک حساب بساز.",reply_markup=K([[B("ساخت حساب",callback_data="f:addaccount")]])); return
+        await m.reply_text("حساب را انتخاب کن:",reply_markup=K([[B(n,callback_data=f"f:pick:{a[2:]}:{i}")] for i,n,_ in ac])); return
+    if a.startswith("f:pick:"):
+        _,_,kind,key=a.split(":"); key=int(key)
+        if kind not in ("income","expense") or key not in {x[0] for x in accounts(bid)}: return
+        c.user_data["finance_wizard"]={"bid":bid,"kind":kind,"acc":key}
+        await m.reply_text("ارز را انتخاب کن:",reply_markup=K([[B(x,callback_data="f:cur:"+x)] for x in ("تومان","ریال","USD","USDT","EUR")])); return
+    if a.startswith("f:cur:"):
+        w=c.user_data.get("finance_wizard"); cur=a.split(":")[-1]
+        if not w or w["bid"]!=bid or cur not in ("تومان","ریال","USD","USDT","EUR"): return
+        w["currency"]=cur; c.user_data["finance_action"]="wizard_amount"
+        await m.reply_text("فقط مبلغ را وارد کن."); return
+    if a.startswith("f:cat:"):
+        w=c.user_data.get("finance_wizard"); cats=CATS if w and w["kind"]=="expense" else ["فروش","سایر درآمد"]
+        if not w or w["bid"]!=bid or "amount" not in w: return
+        w["category"]=cats[int(a.split(":")[-1])]; c.user_data["finance_action"]="wizard_note"
+        await m.reply_text("توضیح را بنویس یا - بفرست."); return
     if a=="f:confirm":
         pending=c.user_data.pop("finance_pending",None)
         if not pending or pending[0]!=bid: await m.reply_text("درخواست منقضی شده."); return
@@ -119,6 +139,24 @@ async def message(u,c):
     if not action: return False
     m=u.message; uid=u.effective_user.id; bid,name=active(uid,c)
     try:
+        if action.startswith("wizard_"):
+            w=c.user_data.get("finance_wizard")
+            if not w or w["bid"]!=bid: raise ValueError()
+            if action=="wizard_amount":
+                w["original"]=str(num(m.text))
+                if w["currency"] in ("USD","USDT","EUR"):
+                    c.user_data["finance_action"]="wizard_rate"; await m.reply_text("نرخ واقعی هر واحد ارز به تومان؟"); return True
+                w["amount"],w["original"],w["rate"]=convert(w["original"],w["currency"],"1")
+            elif action=="wizard_rate":
+                w["amount"],w["original"],w["rate"]=convert(w["original"],w["currency"],m.text)
+            elif action=="wizard_note":
+                if not m.text or len(m.text)>500: raise ValueError()
+                e=(uuid.uuid4().hex,bid,today().isoformat(),w["kind"],w["acc"] if w["kind"]=="expense" else None,w["acc"] if w["kind"]=="income" else None,w["amount"],w["currency"],w["original"],w["rate"],w["category"],m.text,None)
+                c.user_data["finance_pending"]=(bid,[e]); c.user_data.pop("finance_action",None); c.user_data.pop("finance_wizard",None)
+                await m.reply_text(f"تأیید ثبت در {name}: {fmt(e[6])}\\n{e[10]} | {e[11]}".replace("\\n","\n"),reply_markup=K([[B("تأیید",callback_data="f:confirm"),B("لغو",callback_data="f:menu")]])); return True
+            cats=CATS if w["kind"]=="expense" else ["فروش","سایر درآمد"]
+            c.user_data.pop("finance_action",None)
+            await m.reply_text("دسته را انتخاب کن:",reply_markup=K([[B(x,callback_data=f"f:cat:{i}")] for i,x in enumerate(cats)])); return True
         p=[x.strip() for x in m.text.split("|")]
         if action in ("income","expense","transfer","reverse"):
             if action=="reverse":
